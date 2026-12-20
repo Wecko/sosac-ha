@@ -5,12 +5,18 @@ Ukládá se do .storage/sosac — karta v jakémkoli prohlížeči/zařízení
 """
 from __future__ import annotations
 
+import time
+
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 STORAGE_KEY = "sosac"
 STORAGE_VERSION = 1
 HISTORY_MAX = 50
+SEARCH_HISTORY_MAX = 20
+WATCHED_MAX = 5000  # nejstarší záznamy se zahazují
+
+WATCHED_RATIO = 0.9  # zhlédnuto ≥ 90 % délky = označit jako zhlédnuté
 
 MIN_POS_S = 30      # pozice se ukládá až od 30 s
 TAIL_S = 60         # poslední minuta = dokoukané → pozice smažeme
@@ -22,12 +28,21 @@ class SosacHistory:
         self._data: dict | None = None
 
     async def async_load(self) -> None:
-        self._data = await self._store.async_load() or {
-            "history": [], "positions": {}}
+        self._data = self._normalize(await self._store.async_load())
+
+    @staticmethod
+    def _normalize(data: dict | None) -> dict:
+        """Doplň klíče, které starší verze úložiště neměla."""
+        data = data or {}
+        data.setdefault("history", [])
+        data.setdefault("positions", {})
+        data.setdefault("search_history", [])
+        data.setdefault("watched", {})   # video_id -> timestamp (ms)
+        return data
 
     def _ensure(self) -> dict:
         if self._data is None:
-            self._data = {"history": [], "positions": {}}
+            self._data = self._normalize(None)
         return self._data
 
     def history(self) -> list[dict]:
@@ -42,6 +57,9 @@ class SosacHistory:
             "title": item.get("title"),
             "img": item.get("img"),
             "ts": item.get("ts"),
+            # epizoda: odkaz na seriál, aby šlo z historie pustit další díl
+            "series_id": item.get("series_id"),
+            "series_title": item.get("series_title"),
         })
         del data["history"][HISTORY_MAX:]
         await self._store.async_save(data)
@@ -56,9 +74,60 @@ class SosacHistory:
     async def async_set_position(self, video_id: str, pos: int,
                                  duration: float = 0) -> None:
         data = self._ensure()
+        if duration and pos / duration >= WATCHED_RATIO:
+            self._mark_watched(data, video_id, True)
         # dokoukané (poslední minuta) → pozici smažeme
         if pos <= MIN_POS_S or (duration and duration - pos <= TAIL_S):
             data["positions"].pop(video_id, None)
         else:
             data["positions"][video_id] = int(pos)
+        await self._store.async_save(data)
+
+    # --- historie hledání ---------------------------------------------------
+
+    def search_history(self) -> list[str]:
+        return self._ensure()["search_history"]
+
+    async def async_push_search(self, query: str) -> None:
+        data = self._ensure()
+        key = query.casefold()
+        data["search_history"] = [
+            q for q in data["search_history"] if q.casefold() != key]
+        data["search_history"].insert(0, query)
+        del data["search_history"][SEARCH_HISTORY_MAX:]
+        await self._store.async_save(data)
+
+    async def async_delete_search(self, query: str) -> None:
+        data = self._ensure()
+        key = query.casefold()
+        data["search_history"] = [
+            q for q in data["search_history"] if q.casefold() != key]
+        await self._store.async_save(data)
+
+    async def async_clear_search(self) -> None:
+        self._ensure()["search_history"] = []
+        await self._store.async_save(self._data)
+
+    # --- zhlédnuté ----------------------------------------------------------
+
+    def watched(self) -> list[str]:
+        return list(self._ensure()["watched"])
+
+    @staticmethod
+    def _mark_watched(data: dict, video_id: str, watched: bool) -> None:
+        if not video_id:
+            return
+        if watched:
+            data["watched"].pop(video_id, None)   # znovu na konec (nejnovější)
+            data["watched"][video_id] = int(time.time() * 1000)
+            while len(data["watched"]) > WATCHED_MAX:
+                data["watched"].pop(next(iter(data["watched"])))
+        else:
+            data["watched"].pop(video_id, None)
+
+    async def async_set_watched(self, video_id: str, watched: bool) -> None:
+        data = self._ensure()
+        self._mark_watched(data, video_id, watched)
+        if watched:
+            data["positions"].pop(video_id, None)   # už není co obnovovat
         await self._store.async_save(data)

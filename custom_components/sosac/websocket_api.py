@@ -4,6 +4,8 @@ Příkazy:
   sosac/browse   {path?}    – procházení katalogu (path = sosac URL, prázdné = root)
   sosac/search   {query}    – hledání
   sosac/resolve  {video_id} – streamuj video ID → seznam stream URL
+  sosac/search_history[_push|_delete|_clear] – historie hledání
+  sosac/watched, sosac/watched_set {video_id, watched} – zhlédnuté
 """
 from __future__ import annotations
 
@@ -39,6 +41,16 @@ def async_register(hass: HomeAssistant) -> None:
         ("sosac/history_push", ws_history_push,
          {vol.Required("item"): dict}),
         ("sosac/history_clear", ws_history_clear, {}),
+        ("sosac/search_history", ws_search_history, {}),
+        ("sosac/search_history_push", ws_search_history_push,
+         {vol.Required("query"): vol.All(str, vol.Length(min=3, max=100))}),
+        ("sosac/search_history_delete", ws_search_history_delete,
+         {vol.Required("query"): str}),
+        ("sosac/search_history_clear", ws_search_history_clear, {}),
+        ("sosac/watched", ws_watched, {}),
+        ("sosac/watched_set", ws_watched_set,
+         {vol.Required("video_id"): vol.All(str, vol.Length(min=1, max=64)),
+          vol.Required("watched"): bool}),
         ("sosac/position", ws_position, {vol.Required("video_id"): str}),
         ("sosac/position_set", ws_position_set,
          {vol.Required("video_id"): str, vol.Required("pos"): int,
@@ -119,8 +131,12 @@ async def ws_history_push(hass: HomeAssistant, connection, msg) -> None:
     if h is None:
         connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
         return
-    item = msg["item"]
-    item.setdefault("ts", int(time.time() * 1000))
+    raw = msg["item"]
+    # jen známá pole, jen řetězce rozumné délky
+    item = {k: str(raw[k])[:300] for k in
+            ("id", "title", "img", "series_id", "series_title")
+            if raw.get(k)}
+    item["ts"] = int(time.time() * 1000)
     await h.async_push(item)
     connection.send_result(msg["id"], {"ok": True})
 
@@ -151,4 +167,62 @@ async def ws_position_set(hass: HomeAssistant, connection, msg) -> None:
         connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
         return
     await h.async_set_position(msg["video_id"], msg["pos"], msg.get("duration") or 0)
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@ws.async_response
+async def ws_search_history(hass: HomeAssistant, connection, msg) -> None:
+    h = _history(hass)
+    if h is None:
+        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
+        return
+    connection.send_result(msg["id"], {"items": h.search_history()})
+
+
+@ws.async_response
+async def ws_search_history_push(hass: HomeAssistant, connection, msg) -> None:
+    h = _history(hass)
+    if h is None:
+        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
+        return
+    await h.async_push_search(msg["query"].strip())
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@ws.async_response
+async def ws_search_history_delete(hass: HomeAssistant, connection, msg) -> None:
+    h = _history(hass)
+    if h is None:
+        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
+        return
+    await h.async_delete_search(msg["query"])
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@ws.async_response
+async def ws_search_history_clear(hass: HomeAssistant, connection, msg) -> None:
+    h = _history(hass)
+    if h is None:
+        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
+        return
+    await h.async_clear_search()
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@ws.async_response
+async def ws_watched(hass: HomeAssistant, connection, msg) -> None:
+    h = _history(hass)
+    if h is None:
+        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
+        return
+    connection.send_result(msg["id"], {"ids": h.watched()})
+
+
+@ws.async_response
+async def ws_watched_set(hass: HomeAssistant, connection, msg) -> None:
+    h = _history(hass)
+    if h is None:
+        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
+        return
+    await h.async_set_watched(msg["video_id"], msg["watched"])
     connection.send_result(msg["id"], {"ok": True})

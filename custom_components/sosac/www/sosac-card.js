@@ -14,7 +14,7 @@ const VIEWS = ['player', 'movies', 'series', 'history', 'search'];
 const VIEW_TITLES = { player: 'Přehrávač', movies: 'Filmy', series: 'Seriály',
   history: 'Historie', search: 'Hledat' };
 
-const CARD_VERSION = '0.3.6';
+const CARD_VERSION = '0.4.0';
 (function versionGuard() {
   try {
     const key = 'sosac-card-version';
@@ -38,6 +38,10 @@ const ICONS = {
   fullscreenExit: 'M14,14H19V16H16V19H14V14M5,14H10V19H8V16H5V14M19,10H14V5H16V8H19V10M10,5V10H5V8H8V5H10Z',
   settings: 'M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z',
   eq: 'M10,20H14V4H10M16,20H20V8H16M4,20H8V12H4V20Z',
+  next: 'M16,18H18V6H16M6,18L14.5,12L6,6V18Z',
+  eye: 'M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z',
+  check: 'M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z',
+  history: 'M13.5,8H12V13L16.28,15.54L17,14.33L13.5,12.25V8M13,3A9,9 0 0,0 4,12H1L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3Z',
 };
 function icon(name, size = 22) {
   const wh = size ? ` width="${size}" height="${size}"` : '';
@@ -60,6 +64,9 @@ function store() {
       ws: null,        // callWS funkce z karty
       eqCtx: null, eqFilters: null, eqOn: false,
       listeners: new Set(),
+      watched: new Set(),  // ID zhlédnutých videí (sdílené přes HA úložiště)
+      watchedVer: 0,       // zvyšuje se při změně → karta překreslí značky
+      playlist: null,      // {items, index} — epizody seriálu pro "další díl"
     };
   }
   return window[STORE_KEY];
@@ -174,8 +181,83 @@ function wsSend(payload) {
 
 function pushHistory(item) {
   wsSend({ type: 'sosac/history_push', item: {
-    id: item.id, title: item.title, img: item.img || null, ts: Date.now(),
+    id: item.id, title: item.title, img: item.img || null,
+    series_id: item.series_id || null, series_title: item.series_title || null,
   } });
+}
+
+// --- zhlédnuté ---------------------------------------------------------------
+async function loadWatched() {
+  const res = await wsSend({ type: 'sosac/watched' });
+  if (!res) return;
+  const st = store();
+  st.watched = new Set(res.ids || []);
+  st.watchedVer++;
+}
+
+function markWatched(id, watched) {
+  if (!id) return Promise.resolve();
+  const st = store();
+  if (watched === st.watched.has(id)) return Promise.resolve();
+  if (watched) st.watched.add(id); else st.watched.delete(id);
+  st.watchedVer++;
+  emit();
+  return wsSend({ type: 'sosac/watched_set', video_id: id, watched });
+}
+
+// --- další díl --------------------------------------------------------------
+const isEpisode = (i) => i && i.type === 'video' && i.id && i.season !== undefined;
+
+function displayTitle(item) {
+  const stitle = item.series_title;
+  return stitle && !item.title.startsWith(stitle) ? `${stitle}: ${item.title}` : item.title;
+}
+
+function nextEpisode(st) {
+  const pl = st.playlist;
+  return pl && pl.items[pl.index + 1] ? pl.items[pl.index + 1] : null;
+}
+
+function updateNext(st) {
+  if (!st.nextBtn) return;
+  const n = nextEpisode(st);
+  st.nextBtn.style.display = n ? 'inline-flex' : 'none';
+  st.nextBtn.title = n ? `Další díl: ${n.title}` : '';
+}
+
+// Epizody seriálu pro položku, která přišla bez seznamu (např. z historie).
+async function loadPlaylist(item) {
+  const st = store();
+  const res = await wsSend({ type: 'sosac/browse', path: item.series_id });
+  if (!res || !st.currentItem || st.currentItem.id !== item.id) return;
+  const items = (res.items || []).filter(isEpisode).map((e) => ({
+    ...e, series_id: item.series_id, series_title: item.series_title }));
+  const index = items.findIndex((e) => e.id === item.id);
+  if (index < 0) return;
+  st.playlist = { items, index };
+  updateNext(st);
+}
+
+async function playNext() {
+  const st = store();
+  const next = nextEpisode(st);
+  if (!next || st.nextBusy) return;
+  st.nextBusy = true;
+  st.nextBtn.style.opacity = '.5';
+  try {
+    if (st.currentItem && st.video.duration > 60) {
+      setPos(st.currentItem.id, st.video.currentTime, st.video.duration);
+    }
+    await resolveAndPlay(next, { items: st.playlist.items, index: st.playlist.index + 1 });
+  } catch (e) {
+    console.error('[sosac-card] next:', e);
+    const prev = st.titleEl.textContent;
+    st.titleEl.textContent = `Další díl se nepodařilo načíst: ${e.message || e}`;
+    setTimeout(() => { if (st.titleEl.textContent.startsWith('Další díl se')) st.titleEl.textContent = prev; }, 4000);
+  } finally {
+    st.nextBusy = false;
+    st.nextBtn.style.opacity = '';
+  }
 }
 
 function setPos(id, t, duration) {
@@ -189,6 +271,10 @@ function trackPosition(st, id) {
   st.posTimer = setInterval(() => {
     if (st.video && !st.video.paused && st.video.duration > 60) {
       setPos(id, st.video.currentTime, st.video.duration);
+      // backend označí zhlédnuté sám (≥ 90 %); lokální stav jen zrcadlíme
+      if (!st.watched.has(id) && st.video.currentTime / st.video.duration >= 0.9) {
+        st.watched.add(id); st.watchedVer++; emit();
+      }
     }
   }, 5000);
 }
@@ -375,6 +461,12 @@ function ensurePlayer() {
   quality.style.cssText = 'display:none;background:#222;color:#eee;border:1px solid #444;' +
     'border-radius:6px;padding:4px 6px;font:400 13px Roboto,sans-serif;';
   quality.onchange = () => switchStream(+quality.value);
+  const nextBtn = document.createElement('button');
+  nextBtn.innerHTML = `${icon('next', 22)}<span style="margin-left:4px">Další díl</span>`;
+  nextBtn.style.cssText = 'display:none;align-items:center;background:#333;' +
+    'border:1px solid #555;color:#eee;border-radius:6px;padding:4px 10px;' +
+    'font:500 13px Roboto,sans-serif;cursor:pointer;white-space:nowrap;';
+  nextBtn.onclick = () => playNext();
   const eqBtn = document.createElement('button');
   eqBtn.innerHTML = icon('eq', 24);
   eqBtn.title = 'Ekvalizér';
@@ -393,7 +485,7 @@ function ensurePlayer() {
   fsBtn.title = 'Celá obrazovka';
   fsBtn.style.cssText = 'background:none;border:none;color:#eee;cursor:pointer;padding:4px;';
   fsBtn.onclick = () => toggleFullscreen(st);
-  bar.append(title, quality, eqBtn, settingsBtn, fsBtn, closeBtn);
+  bar.append(title, nextBtn, quality, eqBtn, settingsBtn, fsBtn, closeBtn);
   // EQ panel = poloprůhledný překryv přes video, layout se nehýbe
   const eqPanel = document.createElement('div');
   // EQ panel = překryvná vrstva nad video, layout se nehýbe
@@ -420,6 +512,7 @@ function ensurePlayer() {
   st.video = video;
   st.titleEl = title;
   st.qualityEl = quality;
+  st.nextBtn = nextBtn;
   st.eqPanel = eqPanel;
   st.eqBtn = eqBtn;
   st.fsBtn = fsBtn;
@@ -455,7 +548,10 @@ function ensurePlayer() {
   };
   video.addEventListener('play', emit);
   video.addEventListener('pause', emit);
-  video.addEventListener('ended', emit);
+  video.addEventListener('ended', () => {
+    if (st.currentItem) markWatched(st.currentItem.id, true);
+    emit();
+  });
   document.addEventListener('keydown', (ev) => {
     if (st.overlay.style.display === 'none' ||
         (ev.target && ev.target.closest && ev.target.closest('input,select,textarea'))) return;
@@ -500,10 +596,12 @@ function streamLabel(s) {
 
 function playStream(item, streams, index) {
   const st = ensurePlayer();
+  item = { ...item, title: displayTitle(item) };
   st.titleEl.textContent = item.title;
   st.nowPlaying = item.title;
   st.currentItem = item;
   pushHistory(item);
+  updateNext(st);
   trackPosition(st, item.id);
   const resumePos = getSettings().autoResume ? (st.resumePos || 0) : 0;
   st.resumePos = 0;
@@ -583,7 +681,39 @@ function stopPlayback() {
   if (st.overlay) st.overlay.style.display = 'none';
   st.nowPlaying = null;
   st.currentItem = null;
+  st.playlist = null;
+  updateNext(st);
   emit();
+}
+
+// Resolve + spuštění přehrávání. Běží nezávisle na kartě (přežije její
+// zničení), takže ho používá i tlačítko "Další díl" v overlayi.
+async function resolveAndPlay(item, playlist) {
+  const st = store();
+  const res = await st.ws({ type: 'sosac/resolve', video_id: item.id });
+  const streams = res.streams || [];
+  if (!streams.length) throw new Error('Žádný stream nenalezen');
+  // Proxy přes HA jen pro HTTP streamy na HTTPS dashboardu
+  // (mixed content). Backend vrací HTTPS URL → normálně přímé URL.
+  if (location.protocol === 'https:') {
+    for (const s of streams) {
+      if (/^http:\/\//i.test(s.url)) s.url = await proxySrc(st, s.url);
+    }
+  }
+  // preference: uložená kvalita > 720p cs > 720p > první
+  let pref = '';
+  try { pref = localStorage.getItem('sosac-quality') || ''; } catch { /* ok */ }
+  let idx = streams.findIndex((s) => s.quality === pref);
+  if (idx < 0) idx = streams.findIndex((s) => s.quality === '720p' && /cs|cz/i.test(s.lang || ''));
+  if (idx < 0) idx = streams.findIndex((s) => s.quality === '720p');
+  if (idx < 0) idx = 0;
+  const posRes = await st.ws({ type: 'sosac/position', video_id: item.id })
+    .catch(() => null);
+  st.resumePos = posRes ? posRes.pos || 0 : 0;
+  st.playlist = playlist || null;
+  playStream(item, streams, idx);
+  // položka z historie přišla bez seznamu epizod → dotáhneme ho na pozadí
+  if (!playlist && item.series_id) loadPlaylist(item).catch(() => {});
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
@@ -592,6 +722,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
 class SosacCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
+    store().ws = (p) => this._ws(p);
     if (this._root && !this._roots) this._browseRoot();
   }
 
@@ -601,7 +732,7 @@ class SosacCard extends HTMLElement {
       this._root = this.attachShadow({ mode: 'open' });
       this._root.innerHTML = this._tpl();
       this._bind();
-      store().listeners.add(() => this._syncMini());
+      store().listeners.add(() => { this._syncMini(); this._refreshMarks(); });
     }
     this._view = 'movies';
     this._stack = [];         // [{title,id}]
@@ -623,9 +754,14 @@ class SosacCard extends HTMLElement {
 
   async _browse(id, title) {
     try {
-      const res = await this._ws({ type: 'sosac/browse', path: id || '' });
+      store().ws = (p) => this._ws(p);
+      const [res] = await Promise.all([
+        this._ws({ type: 'sosac/browse', path: id || '' }),
+        loadWatched(),
+      ]);
       this._items = res.items || [];
       this._renderList();
+      this._scrollToNext();
     } catch (e) {
       console.error('[sosac-card] browse:', e);
       this._toast(e.message || 'Načtení selhalo');
@@ -651,9 +787,29 @@ class SosacCard extends HTMLElement {
     }
   }
 
+  async _loadSearchHistory() {
+    try {
+      const res = await this._ws({ type: 'sosac/search_history' });
+      this._searchHist = res ? res.items || [] : [];
+    } catch { this._searchHist = this._searchHist || []; }
+    if (this._view === 'search') this._renderSearchResults();
+  }
+
+  // dotaz si pamatujeme, až když ho uživatel potvrdí (Enter / klik na výsledek /
+  // klik v historii) — ne při každém napsaném písmenu
+  _rememberSearch(q) {
+    q = (q || '').trim();
+    if (q.length < 3 || q.length > 100) return;
+    this._searchHist = [q, ...(this._searchHist || []).filter(
+      (h) => h.toLowerCase() !== q.toLowerCase())].slice(0, 20);
+    this._ws({ type: 'sosac/search_history_push', query: q }).catch(() => {});
+  }
+
   async _searchNow(q) {
     try {
+      await loadWatched();
       const res = await this._ws({ type: 'sosac/search', query: q });
+      if (q !== this._search.trim()) return;   // mezitím se dotaz změnil
       this._items = res.items || [];
       this._renderList();
     } catch (e) {
@@ -662,35 +818,23 @@ class SosacCard extends HTMLElement {
     }
   }
 
+  // seznam epizod, ze kterého lze pustit "další díl" (jen při procházení seriálu)
+  _playlistFor(item) {
+    const top = this._stack[this._stack.length - 1];
+    if (!isEpisode(item) || !top) return null;
+    const items = this._items.filter(isEpisode).map((e) => ({
+      ...e, series_id: top.id, series_title: top.title }));
+    const index = items.findIndex((e) => e.id === item.id);
+    return index < 0 ? null : { items, index };
+  }
+
   async _play(item) {
     this._toast('Resolvuji stream…');
     try {
-      const res = await this._ws({ type: 'sosac/resolve', video_id: item.id });
-      const streams = res.streams || [];
-      if (!streams.length) { this._toast('Žádný stream nenalezen'); return; }
-      // Proxy přes HA jen pro HTTP streamy na HTTPS dashboardu
-      // (mixed content). Backend vrací HTTPS URL → normálně přímé URL.
-      if (location.protocol === 'https:') {
-        for (const s of streams) {
-          if (/^http:\/\//i.test(s.url)) {
-            const path = `/api/sosac/stream?u=${encodeURIComponent(s.url)}`;
-            const signed = await this._ws({ type: 'auth/sign_path', path, expires: 3600 });
-            s.url = signed.path;
-          }
-        }
-      }
-      // preference: uložená kvalita > 720p cs > 720p > první
-      let pref = '';
-      try { pref = localStorage.getItem('sosac-quality') || ''; } catch { /* ok */ }
-      let idx = streams.findIndex((s) => s.quality === pref);
-      if (idx < 0) idx = streams.findIndex((s) => s.quality === '720p' && /cs|cz/i.test(s.lang || ''));
-      if (idx < 0) idx = streams.findIndex((s) => s.quality === '720p');
-      if (idx < 0) idx = 0;
       store().ws = (p) => this._ws(p);
-      const posRes = await this._ws({ type: 'sosac/position', video_id: item.id })
-        .catch(() => null);
-      store().resumePos = posRes ? posRes.pos || 0 : 0;
-      playStream(item, streams, idx);
+      const playlist = this._playlistFor(item);
+      if (playlist) item = playlist.items[playlist.index];
+      await resolveAndPlay(item, playlist);
       this._view = 'player';
       this._render();
     } catch (e) {
@@ -708,7 +852,12 @@ class SosacCard extends HTMLElement {
 
   _back() {
     this._stack.pop();
-    if (this._stack.length === 0) {
+    if (this._stack.length === 0 && this._view === 'search') {
+      // zpět z detailu seriálu na výsledky hledání (z cache, bez nového dotazu)
+      const q = this._search.trim();
+      this._items = [];
+      if (q.length >= 3) this._searchNow(q); else this._renderSearchResults();
+    } else if (this._stack.length === 0) {
       this._items = this._roots?.[this._view] || [];
       this._renderList();
     } else {
@@ -736,15 +885,52 @@ class SosacCard extends HTMLElement {
         this._render();
         if (this._view === 'search') {
           this._root.querySelector('.search-input')?.focus();
+          this._loadSearchHistory();
         }
         return;
       }
       const back = ev.target.closest('.nav-back');
       if (back) { this._back(); return; }
+      const eye = ev.target.closest('[data-eye]');
+      if (eye) {
+        ev.stopPropagation();
+        const id = eye.dataset.eye;
+        markWatched(id, !store().watched.has(id));
+        return;
+      }
+      const sh = ev.target.closest('[data-shdel]');
+      if (sh) {
+        const q = this._searchHist[+sh.dataset.shdel];
+        if (q === undefined) return;
+        this._searchHist.splice(+sh.dataset.shdel, 1);
+        this._ws({ type: 'sosac/search_history_delete', query: q }).catch(() => {});
+        this._renderSearchResults();
+        return;
+      }
+      if (ev.target.closest('.sh-clear')) {
+        this._searchHist = [];
+        this._ws({ type: 'sosac/search_history_clear' }).catch(() => {});
+        this._renderSearchResults();
+        return;
+      }
+      const shq = ev.target.closest('[data-shq]');
+      if (shq) {
+        const q = this._searchHist[+shq.dataset.shq];
+        if (q === undefined) return;
+        this._search = q;
+        const input = this._root.querySelector('.search-input');
+        if (input) input.value = q;
+        this._rememberSearch(q);
+        this._searchNow(q);
+        return;
+      }
       const el = ev.target.closest('[data-idx]');
       if (el) {
         const item = this._items[+el.dataset.idx];
-        if (item) this._open(item);
+        if (item) {
+          if (this._view === 'search') this._rememberSearch(this._search);
+          this._open(item);
+        }
         return;
       }
       const stop = ev.target.closest('.mini-stop');
@@ -761,10 +947,21 @@ class SosacCard extends HTMLElement {
       if (ev.target.classList.contains('search-input')) {
         this._search = ev.target.value;
         clearTimeout(this._searchT);
+        if (this._stack.length) { this._stack = []; this._renderNav(); }
         const q = this._search.trim();
         if (q.length >= 3) {
           this._searchT = setTimeout(() => this._searchNow(q), 500);
+        } else {
+          this._items = [];
+          this._renderSearchResults();   // zpět na nedávná hledání
         }
+      }
+    });
+    this._root.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && ev.target.classList.contains('search-input')) {
+        clearTimeout(this._searchT);
+        const q = ev.target.value.trim();
+        if (q.length >= 3) { this._rememberSearch(q); this._searchNow(q); }
       }
     });
   }
@@ -798,9 +995,26 @@ class SosacCard extends HTMLElement {
         overscroll-behavior:contain; }
       .grid { display:grid; gap:10px;
         grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); }
-      .item { cursor:pointer; border-radius:8px; overflow:hidden;
+      .item { position:relative; cursor:pointer; border-radius:8px; overflow:hidden;
         background:var(--secondary-background-color,#222); transition:transform .1s; }
       .item:hover { transform:scale(1.03); }
+      .item.watched img { opacity:.4; }
+      .item.watched .t { color:var(--secondary-text-color); }
+      .item.next { outline:2px solid var(--primary-color); }
+      .next-tag { position:absolute; left:6px; top:6px; background:var(--primary-color);
+        color:#fff; font:600 10px/1 var(--ha-font-family-body,Roboto,sans-serif);
+        padding:3px 6px; border-radius:10px; }
+      .eye { position:absolute; right:6px; top:6px; display:flex; padding:4px;
+        border:none; border-radius:50%; cursor:pointer; color:#fff;
+        background:rgba(0,0,0,.55); opacity:.75; }
+      .item.watched .eye { background:var(--primary-color); opacity:1; }
+      .eye:hover { opacity:1; }
+      .sh-head { display:flex; align-items:center; justify-content:space-between;
+        padding:0 8px 4px; font:500 12px var(--ha-font-family-body,Roboto,sans-serif);
+        color:var(--secondary-text-color); }
+      .sh-clear, .sh-del { background:none; border:none; cursor:pointer;
+        color:var(--secondary-text-color); font:inherit; display:flex; padding:4px; }
+      .sh-clear { color:var(--primary-color); }
       .item img { width:100%; aspect-ratio:2/3; object-fit:cover; display:block;
         background:var(--divider-color,#333); }
       .item .cap { padding:6px 8px; }
@@ -885,7 +1099,11 @@ class SosacCard extends HTMLElement {
       });
       return;
     }
-    if (this._view !== 'movies' && this._view !== 'series') { nav.innerHTML = ''; return; }
+    const inSearchDetail = this._view === 'search' && this._stack.length > 0;
+    if (this._view !== 'movies' && this._view !== 'series' && !inSearchDetail) {
+      nav.innerHTML = '';
+      return;
+    }
     const crumbs = this._stack.map((s) => esc(s.title)).join(' › ');
     nav.innerHTML = this._stack.length
       ? `<button class="nav-back">${icon('back', 16)} Zpět</button>
@@ -895,7 +1113,9 @@ class SosacCard extends HTMLElement {
 
   async _renderHistory() {
     try {
-      const res = await this._ws({ type: 'sosac/history' });
+      store().ws = (p) => this._ws(p);
+      const [res] = await Promise.all([
+        this._ws({ type: 'sosac/history' }), loadWatched()]);
       const items = res ? res.items || [] : [];
       this._items = items.map((e) => ({
         ...e, type: 'video',
@@ -916,14 +1136,65 @@ class SosacCard extends HTMLElement {
                value="${esc(this._search)}">
       </div>
       <div class="results"></div>`;
-    this._renderItems(list.querySelector('.results'));
+    this._renderSearchResults();
+  }
+
+  // pod vyhledávacím polem: nedávná hledání (krátký dotaz) nebo výsledky
+  _renderSearchResults() {
+    const box = this._root.querySelector('.list .results');
+    if (!box) return;
+    if (this._search.trim().length >= 3) {
+      this._renderItems(box);
+      return;
+    }
+    const hist = this._searchHist || [];
+    if (!hist.length) {
+      box.innerHTML = '<div class="empty">Zatím žádná hledání.</div>';
+      return;
+    }
+    box.innerHTML = `
+      <div class="sh-head"><span>Nedávná hledání</span>
+        <button class="sh-clear">Vymazat</button></div>` +
+      hist.map((q, i) => `
+        <div class="row" data-shq="${i}">
+          <span class="ic">${icon('history', 20)}</span>
+          <span class="t">${esc(q)}</span>
+          <button class="sh-del" data-shdel="${i}" title="Odebrat">${icon('close', 16)}</button>
+        </div>`).join('');
   }
 
   _renderList() {
     const list = this._root.querySelector('.list');
-    if (this._view === 'search') { this._renderSearch(); return; }
+    if (this._view === 'search') {
+      // input nechat být (jinak by při psaní ztratil fokus), měnit jen výsledky
+      if (list.querySelector('.search-input')) this._renderSearchResults();
+      else this._renderSearch();
+      return;
+    }
     list.innerHTML = '';
     this._renderItems(list);
+  }
+
+  // zhlédnuté se změnily → překreslit se zachováním scrollu
+  _refreshMarks() {
+    const st = store();
+    if (this._seenVer === st.watchedVer) return;
+    this._seenVer = st.watchedVer;
+    if (!this._root || this._view === 'player') return;
+    const list = this._root.querySelector('.list');
+    if (!list || !list.querySelector('[data-vid]')) return;
+    const top = list.scrollTop;
+    if (this._view === 'search') this._renderSearchResults();
+    else { list.innerHTML = ''; this._renderItems(list); }
+    list.scrollTop = top;
+  }
+
+  // v seznamu epizod odroluje k dalšímu nezhlédnutému dílu
+  _scrollToNext() {
+    const list = this._root.querySelector('.list');
+    const el = list && list.querySelector('.item.next');
+    if (!el) return;
+    list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 40;
   }
 
   _renderItems(container) {
@@ -934,6 +1205,17 @@ class SosacCard extends HTMLElement {
     }
     const dirs = items.filter((i) => i.type === 'dir');
     const media = items.filter((i) => i.type !== 'dir');
+    const watched = store().watched;
+    this._seenVer = store().watchedVer;
+    // seznam epizod: zvýrazni první nezhlédnutý díl po posledním zhlédnutém
+    let nextId = null;
+    const eps = items.filter(isEpisode);
+    if (eps.length && eps.length === media.length) {
+      let last = -1;
+      eps.forEach((e, n) => { if (watched.has(e.id)) last = n; });
+      const cand = eps.slice(last + 1).find((e) => !watched.has(e.id));
+      if (cand && last >= 0) nextId = cand.id;
+    }
     let html = '';
     if (dirs.length) {
       html += dirs.map((i, n) => `
@@ -944,7 +1226,12 @@ class SosacCard extends HTMLElement {
     }
     if (media.length) {
       html += `<div class="grid">` + media.map((i) => `
-        <div class="item" data-idx="${items.indexOf(i)}">
+        <div class="item${watched.has(i.id) ? ' watched' : ''}${i.id && i.id === nextId ? ' next' : ''}"
+             data-idx="${items.indexOf(i)}"${i.id ? ` data-vid="${esc(i.id)}"` : ''}>
+          ${i.id && i.type === 'video' ? `<button class="eye" data-eye="${esc(i.id)}"
+            title="${watched.has(i.id) ? 'Označit jako nezhlédnuté' : 'Označit jako zhlédnuté'}">${
+              icon(watched.has(i.id) ? 'check' : 'eye', 16)}</button>` : ''}
+          ${i.id && i.id === nextId ? '<span class="next-tag">Další</span>' : ''}
           ${i.img
             ? `<img src="${esc(i.img)}" loading="lazy" alt="">`
             : `<img alt="" src="data:image/svg+xml,${encodeURIComponent(
