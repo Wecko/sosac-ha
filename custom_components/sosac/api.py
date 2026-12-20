@@ -6,9 +6,11 @@ Port logiky z Kodi pluginu plugin.video.sosac.ph a streamujtvresolver
 from __future__ import annotations
 
 import hashlib
+import asyncio
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 
 import aiohttp
@@ -36,7 +38,18 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
 STREAMUJ_PLAYER_URL = "http://www.streamuj.tv/new-flash-player/mplugin4.swf"
 
+CACHE_TTL = 900      # s — katalog se mění pomalu
+CACHE_MAX = 200      # max. počet uložených odpovědí
+
 LETTERS = ["0-9"] + [chr(c) for c in range(ord("a"), ord("z") + 1)]
+
+
+_PASS_RE = re.compile(r"(pass=)[^&\s]+", re.I)
+
+
+def _redact(text: object) -> str:
+    """Skryj premium hash (&pass=user:::md5) před zápisem do logu."""
+    return _PASS_RE.sub(r"\1***", str(text))
 
 
 def _name(names: dict, lang: str = "cs") -> str:
@@ -100,6 +113,7 @@ class SosacApi:
         self._password = password
         self._location = location
         self._lang = "cs" if lang in ("cs", "sk") else "en"
+        self._cache: dict[str, tuple[float, object]] = {}
 
     async def _get(self, url: str) -> str:
         async with self._session.get(
@@ -109,7 +123,20 @@ class SosacApi:
             return await resp.text()
 
     async def _get_json(self, url: str):
-        return json.loads(await self._get(url))
+        """JSON s krátkou TTL cache (jen katalog — nikdy ne stream URL)."""
+        now = time.monotonic()
+        hit = self._cache.get(url)
+        if hit and now - hit[0] < CACHE_TTL:
+            return hit[1]
+        data = json.loads(await self._get(url))
+        if len(self._cache) >= CACHE_MAX:
+            # zahoď expirované, a když to nestačí, nejstarší záznam
+            self._cache = {k: v for k, v in self._cache.items()
+                           if now - v[0] < CACHE_TTL}
+            if len(self._cache) >= CACHE_MAX:
+                self._cache.pop(min(self._cache, key=lambda k: self._cache[k][0]))
+        self._cache[url] = (now, data)
+        return data
 
     async def ping(self) -> bool:
         """Ověř dostupnost API (pro config flow)."""
@@ -266,10 +293,8 @@ class SosacApi:
                 streams.append(Stream(url=url,
                                       quality="720p" if q == "HD" else "SD",
                                       lang=language))
-        resolved: list[Stream] = []
-        for s in streams:
-            resolved.append(await self._probe(s))
-        return resolved
+        # probe všech streamů paralelně (každý může trvat až 15 s)
+        return list(await asyncio.gather(*(self._probe(s) for s in streams)))
 
     def _premium_url(self, url: str) -> str:
         if self._username and self._password:
@@ -298,7 +323,8 @@ class SosacApi:
                     if body.strip():
                         stream.url = body.strip()
         except Exception as err:
-            _LOGGER.debug("Probe selhal pro %s: %s", stream.url, err)
+            _LOGGER.debug("Probe selhal pro %s: %s",
+                          _redact(stream.url), _redact(err))
         stream.url = _https_url(stream.url)
         return stream
 
