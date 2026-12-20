@@ -105,18 +105,16 @@ function saveSettings(patch) {
 }
 
 const OV_CSS = `
-.sosac-ov{position:fixed;inset:0;z-index:9999;display:none;background:#06060b;color:#f2f1f7;
-  --a1:#8e5cff;--a2:#1f6bff;--glass:rgba(20,20,30,.88);--line:rgba(255,255,255,.1);
+.sosac-ov{position:fixed;inset:0;z-index:9999;display:none;flex-direction:column;background:#06060b;color:#f2f1f7;
+  --a1:#f2680c;--a2:#d4381c;--glass:rgba(20,20,30,.88);--line:rgba(255,255,255,.1);
   font-family:var(--ha-font-family-body,Roboto,system-ui,sans-serif);}
-.sosac-ov video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;}
-.sosac-ov.idle{cursor:none;}
-.sosac-bar{position:absolute;top:0;left:0;right:0;z-index:6;display:flex;align-items:center;gap:6px;
-  padding:12px 14px 44px;background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,0));transition:opacity .25s;}
-.sosac-ov.idle .sosac-bar{opacity:0;pointer-events:none;}
+.sosac-ov video{position:relative;flex:1 1 0;min-height:0;width:100%;object-fit:contain;background:#000;}
+.sosac-bar{position:relative;flex:none;z-index:6;display:flex;align-items:center;gap:6px;
+  padding:10px 14px;background:#0d0d14;border-bottom:1px solid var(--line);}
 .sosac-title{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;padding-left:6px;}
 .sosac-title .sub{font-family:inherit;font-weight:500;font-size:12px;line-height:1.2;color:#b6b3c9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .sosac-title .main{font-family:inherit;font-weight:600;font-size:17px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  text-shadow:0 1px 8px rgba(0,0,0,.6);}
+}
 .sosac-ctl{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;
   border:none;border-radius:50%;background:transparent;color:#d9d7e6;cursor:pointer;transition:background .15s,color .15s;}
 .sosac-ctl:hover{background:rgba(255,255,255,.14);color:#fff;}
@@ -124,7 +122,7 @@ const OV_CSS = `
 .sosac-ctl:focus-visible,.sosac-pill:focus-visible,.sosac-quality:focus-visible{outline:2px solid #fff;outline-offset:2px;}
 .sosac-pill{display:none;align-items:center;gap:6px;height:38px;padding:0 16px 0 12px;border:none;border-radius:19px;
   color:#fff;font-family:inherit;font-weight:600;font-size:14px;line-height:1;white-space:nowrap;cursor:pointer;
-  background:linear-gradient(135deg,var(--a1),var(--a2));box-shadow:0 4px 18px rgba(80,90,255,.4);}
+  background:linear-gradient(135deg,var(--a1),var(--a2));box-shadow:0 4px 18px rgba(242,104,12,.4);}
 .sosac-pill:hover{filter:brightness(1.1);}
 .sosac-pill:disabled{opacity:.6;cursor:progress;}
 .sosac-pill.ghost{background:rgba(255,255,255,.12);box-shadow:none;padding:0 16px;}
@@ -152,7 +150,7 @@ const OV_CSS = `
 .sosac-note{display:none;align-self:center;max-width:220px;font-family:inherit;font-weight:500;font-size:12px;color:#ff9aa8;}
 .sosac-buf{margin-left:auto;font-family:inherit;font-weight:500;font-size:12px;color:#7f7c93;font-variant-numeric:tabular-nums;}
 .sosac-end{position:absolute;inset:0;z-index:5;display:none;flex-direction:column;align-items:center;justify-content:center;
-  gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 60%,rgba(60,50,140,.55),rgba(6,6,11,.94) 70%);}
+  gap:18px;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 60%,rgba(150,60,16,.5),rgba(6,6,11,.94) 70%);}
 .sosac-end .sub{font-family:inherit;font-weight:500;font-size:14px;color:#b6b3c9;}
 .sosac-end .main{font-family:inherit;font-weight:600;font-size:26px;line-height:1.25;max-width:640px;}
 .sosac-end .row{display:flex;gap:10px;margin-top:4px;}
@@ -511,15 +509,6 @@ function btn(cls, iconName, title, size = 22) {
   return b;
 }
 
-// Horní lišta se po 3 s nečinnosti při přehrávání schová (jako v kině).
-function wakeBar(st) {
-  st.overlay.classList.remove('idle');
-  clearTimeout(st.idleT);
-  if (st.video && !st.video.paused && !st.video.ended) {
-    st.idleT = setTimeout(() => st.overlay.classList.add('idle'), 3000);
-  }
-}
-
 function setTitle(st, shown, item) {
   const sep = item && item.series_title && shown.startsWith(item.series_title)
     ? shown.slice(item.series_title.length).replace(/^:\s*/, '') : '';
@@ -593,7 +582,7 @@ function ensurePlayer() {
   const panels = document.createElement('div');
   panels.className = 'sosac-panels';
   panels.append(settingsPanel, eqPanel);
-  overlay.append(video, bar, panels, end);
+  overlay.append(bar, video, panels, end);
   document.body.appendChild(overlay);
   st.overlay = overlay;
   st.video = video;
@@ -635,20 +624,16 @@ function ensurePlayer() {
     if (!st.eqOn) { enableEq(st); return; }
     eqPanel.style.display = eqPanel.style.display === 'flex' ? 'none' : 'flex';
   };
-  video.addEventListener('play', () => { showEnd(st, false); wakeBar(st); emit(); });
-  video.addEventListener('pause', () => { wakeBar(st); emit(); });
+  video.addEventListener('play', () => { showEnd(st, false); emit(); });
+  video.addEventListener('pause', () => emit());
   video.addEventListener('ended', () => {
     if (st.currentItem) markWatched(st.currentItem.id, true);
-    wakeBar(st);
     showEnd(st, true);
     emit();
   });
-  ['mousemove', 'touchstart', 'pointerdown'].forEach((ev) =>
-    overlay.addEventListener(ev, () => wakeBar(st), { passive: true }));
   document.addEventListener('keydown', (ev) => {
     if (st.overlay.style.display === 'none' ||
         (ev.target && ev.target.closest && ev.target.closest('input,select,textarea'))) return;
-    wakeBar(st);
     const s = getSettings();
     const v = st.video;
     switch (ev.key) {
@@ -774,8 +759,7 @@ function stopPlayback() {
     st.video.pause(); st.video.removeAttribute('src'); st.video.load();
   }
   clearInterval(st.posTimer);
-  if (st.overlay) { st.overlay.style.display = 'none'; st.overlay.classList.remove('idle'); }
-  clearTimeout(st.idleT);
+  if (st.overlay) st.overlay.style.display = 'none';
   st.nowPlaying = null;
   st.currentItem = null;
   st.playlist = null;
@@ -1081,7 +1065,7 @@ class SosacCard extends HTMLElement {
     <style>
       :host { display:block; }
       ha-card { position:relative; overflow:hidden; container-type:inline-size;
-        --sc-a1:#8e5cff; --sc-a2:#1f6bff;
+        --sc-a1:#f2680c; --sc-a2:#d4381c;
         --sc-grad:linear-gradient(135deg,var(--sc-a1),var(--sc-a2));
         --sc-surface:var(--secondary-background-color,#22222c);
         --sc-text:var(--primary-text-color,#eee);
@@ -1095,7 +1079,7 @@ class SosacCard extends HTMLElement {
       .header { display:flex; align-items:center; gap:10px; padding:14px 16px 4px; }
       .mark { width:28px; height:28px; border-radius:8px; background:var(--sc-grad);
         display:flex; align-items:center; justify-content:center; color:#fff; flex:none;
-        box-shadow:0 2px 10px rgba(110,90,255,.35); }
+        box-shadow:0 2px 10px rgba(242,104,12,.35); }
       .title { font:600 18px/1.2 var(--sc-font); flex:1; letter-spacing:.1px; }
 
       .tabs { display:flex; gap:4px; margin:10px 12px 0; padding:4px; border-radius:14px;
@@ -1104,7 +1088,7 @@ class SosacCard extends HTMLElement {
         padding:8px 6px; border:none; border-radius:10px; background:none; cursor:pointer;
         color:var(--sc-dim); font:500 13px/1 var(--sc-font); transition:background .15s,color .15s; }
       .tab:hover { color:var(--sc-text); }
-      .tab.active { background:var(--sc-grad); color:#fff; box-shadow:0 2px 10px rgba(80,90,255,.35); }
+      .tab.active { background:var(--sc-grad); color:#fff; box-shadow:0 2px 10px rgba(242,104,12,.35); }
       @container (max-width:430px) { .tab span { display:none; } .tab { padding:10px 6px; } }
 
       .nav { display:flex; align-items:center; gap:10px; padding:10px 14px 0; }
@@ -1123,7 +1107,7 @@ class SosacCard extends HTMLElement {
       .search-input { width:100%; box-sizing:border-box; height:42px; padding:0 14px 0 40px; border-radius:21px;
         border:1px solid var(--sc-line); background:var(--sc-surface); color:var(--sc-text);
         font:400 15px var(--sc-font); outline:none; transition:border-color .15s,box-shadow .15s; }
-      .search-input:focus { border-color:var(--sc-a1); box-shadow:0 0 0 3px rgba(142,92,255,.22); }
+      .search-input:focus { border-color:var(--sc-a1); box-shadow:0 0 0 3px rgba(242,104,12,.22); }
 
       /* plakáty */
       .grid { display:grid; gap:16px 12px; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); }
@@ -1157,7 +1141,7 @@ class SosacCard extends HTMLElement {
       .item.watched .poster img { opacity:.4; }
       .item.watched .cap .t { color:var(--sc-dim); }
       @media (hover:none) { .eye { opacity:1; } }
-      .item.next .poster { box-shadow:0 0 0 2px var(--sc-a1), 0 6px 20px rgba(110,90,255,.4); }
+      .item.next .poster { box-shadow:0 0 0 2px var(--sc-a1), 0 6px 20px rgba(242,104,12,.4); }
       .tag { position:absolute; left:6px; top:6px; z-index:1; padding:3px 8px; border-radius:10px; color:#fff;
         background:var(--sc-grad); font:600 11px/1.2 var(--sc-font); }
 
@@ -1179,7 +1163,7 @@ class SosacCard extends HTMLElement {
       .ep:hover .eye { opacity:1; }
       .ep.watched .thumb img, .ep.watched .eb { opacity:.45; }
       .ep.watched .eye { color:#fff; opacity:1; }
-      .ep.next { background:linear-gradient(90deg,rgba(142,92,255,.16),rgba(31,107,255,0)); }
+      .ep.next { background:linear-gradient(90deg,rgba(242,104,12,.16),rgba(212,56,28,0)); }
       .ep.next::before { content:''; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:2px; background:var(--sc-grad); }
       .ep .tag { position:static; flex:none; }
 
@@ -1203,7 +1187,7 @@ class SosacCard extends HTMLElement {
       .empty b { display:block; color:var(--sc-text); font:600 15px var(--sc-font); margin-bottom:4px; }
       .btn { display:inline-flex; align-items:center; gap:8px; margin-top:14px; padding:10px 18px; border:none;
         border-radius:20px; background:var(--sc-grad); color:#fff; cursor:pointer; font:600 14px var(--sc-font);
-        box-shadow:0 4px 16px rgba(80,90,255,.35); }
+        box-shadow:0 4px 16px rgba(242,104,12,.35); }
       .btn:hover { filter:brightness(1.08); }
 
       /* načítání */
@@ -1214,7 +1198,7 @@ class SosacCard extends HTMLElement {
       @keyframes sc-shimmer { to { background-position:-200% 0; } }
 
       .mini { display:flex; align-items:center; gap:12px; padding:10px 14px; border-top:1px solid var(--sc-line);
-        cursor:pointer; background:linear-gradient(90deg,rgba(142,92,255,.12),rgba(31,107,255,0)); }
+        cursor:pointer; background:linear-gradient(90deg,rgba(242,104,12,.12),rgba(212,56,28,0)); }
       .mini .ic { width:32px; height:32px; border-radius:50%; background:var(--sc-grad); color:#fff;
         display:flex; align-items:center; justify-content:center; flex:none; }
       .mini .t { flex:1; min-width:0; font:600 13px var(--sc-font); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
