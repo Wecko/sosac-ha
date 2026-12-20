@@ -109,7 +109,8 @@ const OV_CSS = `
   --a1:#f2680c;--a2:#d4381c;--glass:rgba(20,20,30,.88);--line:rgba(255,255,255,.1);
   font-family:var(--ha-font-family-body,Roboto,system-ui,sans-serif);}
 .sosac-ov video{position:relative;flex:1 1 0;min-height:0;width:100%;object-fit:contain;background:#000;}
-.sosac-bar{position:relative;flex:none;z-index:6;display:flex;align-items:center;gap:6px;
+.sosac-top{position:relative;flex:none;z-index:6;}
+.sosac-bar{position:relative;display:flex;align-items:center;gap:6px;
   padding:10px 14px;background:#0d0d14;border-bottom:1px solid var(--line);}
 .sosac-title{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;padding-left:6px;}
 .sosac-title .sub{font-family:inherit;font-weight:500;font-size:12px;line-height:1.2;color:#b6b3c9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -129,7 +130,7 @@ const OV_CSS = `
 .sosac-quality{display:none;height:34px;padding:0 10px;border:1px solid var(--line);border-radius:17px;
   background:rgba(255,255,255,.08);color:#eee;font-family:inherit;font-weight:500;font-size:13px;}
 .sosac-quality option{color:#111;}
-.sosac-panels{position:absolute;top:64px;right:16px;left:16px;z-index:4;display:flex;flex-direction:column;
+.sosac-panels{position:absolute;top:100%;margin-top:8px;right:16px;left:16px;z-index:4;display:flex;flex-direction:column;
   align-items:flex-end;gap:10px;pointer-events:none;}
 .sosac-panel{pointer-events:auto;display:none;gap:16px;align-items:flex-start;padding:14px 18px;
   border-radius:16px;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
@@ -156,7 +157,16 @@ const OV_CSS = `
 .sosac-end .row{display:flex;gap:10px;margin-top:4px;}
 .sosac-end .sosac-pill{display:inline-flex;height:46px;border-radius:23px;padding:0 22px 0 16px;font-size:15px;}
 .sosac-end .sosac-pill.ghost{height:46px;}
-@media (max-width:560px){.sosac-pill span{display:none}.sosac-pill{padding:0 12px 0 10px}.sosac-title .main{font-size:15px}}
+@media (max-width:560px){
+  .sosac-bar{flex-wrap:wrap;row-gap:2px;padding:8px 8px 6px;}
+  .sosac-title{order:-1;flex:1 1 100%;padding:2px 6px 4px;}
+  .sosac-title .main{font-size:15px;}
+  .sosac-pill{margin-right:auto;}
+  .sosac-pill .long{display:none;}
+  .sosac-ctl{width:36px;height:36px;}
+  .sosac-fs{display:none;}   /* na mobilu je celá obrazovka v ovládání videa */
+  .sosac-panels{left:8px;right:8px;}
+}
 @media (prefers-reduced-motion:reduce){.sosac-ov *{transition:none!important;}}
 `;
 function ensureOverlayStyle() {
@@ -549,11 +559,11 @@ function ensurePlayer() {
   quality.onchange = () => switchStream(+quality.value);
   const nextBtn = document.createElement('button');
   nextBtn.className = 'sosac-pill';
-  nextBtn.innerHTML = `${icon('next', 20)}<span>Další díl</span>`;
+  nextBtn.innerHTML = `${icon('next', 20)}<span>Další<span class="long"> díl</span></span>`;
   nextBtn.onclick = () => playNext();
   const eqBtn = btn('sosac-ctl', 'eq', 'Ekvalizér', 24);
   const settingsBtn = btn('sosac-ctl', 'settings', 'Nastavení', 24);
-  const fsBtn = btn('sosac-ctl', 'fullscreen', 'Celá obrazovka', 24);
+  const fsBtn = btn('sosac-ctl sosac-fs', 'fullscreen', 'Celá obrazovka', 24);
   fsBtn.onclick = () => toggleFullscreen(st);
   const closeBtn = btn('sosac-ctl', 'close', 'Zavřít', 26);
   closeBtn.onclick = () => stopPlayback();
@@ -582,7 +592,10 @@ function ensurePlayer() {
   const panels = document.createElement('div');
   panels.className = 'sosac-panels';
   panels.append(settingsPanel, eqPanel);
-  overlay.append(bar, video, panels, end);
+  const top = document.createElement('div');
+  top.className = 'sosac-top';
+  top.append(bar, panels);
+  overlay.append(top, video, end);
   document.body.appendChild(overlay);
   st.overlay = overlay;
   st.video = video;
@@ -1154,6 +1167,7 @@ class SosacCard extends HTMLElement {
       .item.watched .poster img { opacity:.4; }
       .item.watched .cap .t { color:var(--sc-dim); }
       @media (hover:none) { .eye { opacity:1; } }
+      @media (pointer:coarse) { .eye { padding:9px; } .icon-btn { padding:10px; } .pill { padding:9px 14px 9px 10px; } }
       .item.next .poster { box-shadow:0 0 0 2px var(--sc-a1), 0 6px 20px rgba(242,104,12,.4); }
       .tag { position:absolute; left:6px; top:6px; z-index:1; padding:3px 8px; border-radius:10px; color:#fff;
         background:var(--sc-grad); font:600 11px/1.2 var(--sc-font); }
