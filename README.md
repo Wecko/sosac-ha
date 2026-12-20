@@ -14,7 +14,9 @@ Přehrávání běží v prohlížeči, kde je dashboard otevřený (vestavěný
 2. Otevři „Sosáč" → **Download** → restart HA
 3. **Nastavení → Zařízení a služby → Přidat integraci → Sosáč**
    (credentials volitelné)
-4. Přidej kartu jako dashboard resource:
+4. Resource karty se přidá (a při každé aktualizaci přepíše na `?v=<hash>`,
+   aby se nenačítala stará cache) automaticky po startu HA. Jen u dashboardů
+   v YAML režimu ho přidej ručně:
    **Nastavení → Dashboardy → ⋮ → Prostředky → Přidat prostředek**
    - URL: `/sosac/sosac-card.js`, typ: JavaScript modul
 5. Na dashboard přidej kartu:

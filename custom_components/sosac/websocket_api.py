@@ -66,43 +66,63 @@ def _api(hass):
     return get_api(hass)
 
 
-@ws.async_response
-async def ws_browse(hass: HomeAssistant, connection, msg) -> None:
-    api = _api(hass)
-    if api is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+def _history(hass):
+    from . import get_history
+    return get_history(hass)
+
+
+_NOT_LOADED = ("not_loaded", "Integrace Sosáč není načtená")
+
+
+def with_api(handler):
+    """Dekorátor: handler dostane `api`, nebo klient dostane chybu not_loaded."""
+    @ws.async_response
+    async def wrapper(hass: HomeAssistant, connection, msg) -> None:
+        api = _api(hass)
+        if api is None:
+            connection.send_error(msg["id"], *_NOT_LOADED)
+            return
+        await handler(hass, connection, msg, api)
+    return wrapper
+
+
+def with_history(handler):
+    """Dekorátor: handler dostane `history`, nebo klient dostane not_loaded."""
+    @ws.async_response
+    async def wrapper(hass: HomeAssistant, connection, msg) -> None:
+        history = _history(hass)
+        if history is None:
+            connection.send_error(msg["id"], *_NOT_LOADED)
+            return
+        await handler(hass, connection, msg, history)
+    return wrapper
+
+
+@with_api
+async def ws_browse(hass, connection, msg, api) -> None:
     try:
         items = await api.browse(msg.get("path") or "")
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001 — chyba jde klientovi
         connection.send_error(msg["id"], "browse_failed", str(err))
         return
     connection.send_result(msg["id"], {"items": items})
 
 
-@ws.async_response
-async def ws_search(hass: HomeAssistant, connection, msg) -> None:
-    api = _api(hass)
-    if api is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_api
+async def ws_search(hass, connection, msg, api) -> None:
     try:
         items = await api.search(msg["query"].strip())
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001
         connection.send_error(msg["id"], "search_failed", str(err))
         return
     connection.send_result(msg["id"], {"items": items})
 
 
-@ws.async_response
-async def ws_resolve(hass: HomeAssistant, connection, msg) -> None:
-    api = _api(hass)
-    if api is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_api
+async def ws_resolve(hass, connection, msg, api) -> None:
     try:
         streams = await api.resolve(msg["video_id"])
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001
         connection.send_error(msg["id"], "resolve_failed", str(err))
         return
     connection.send_result(msg["id"], {
@@ -111,26 +131,13 @@ async def ws_resolve(hass: HomeAssistant, connection, msg) -> None:
     })
 
 
-def _history(hass):
-    from . import get_history
-    return get_history(hass)
-
-
-@ws.async_response
-async def ws_history(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_history(hass, connection, msg, h) -> None:
     connection.send_result(msg["id"], {"items": h.history()})
 
 
-@ws.async_response
-async def ws_history_push(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_history_push(hass, connection, msg, h) -> None:
     raw = msg["item"]
     # jen známá pole, jen řetězce rozumné délky
     item = {k: str(raw[k])[:300] for k in
@@ -141,88 +148,52 @@ async def ws_history_push(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], {"ok": True})
 
 
-@ws.async_response
-async def ws_history_clear(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_history_clear(hass, connection, msg, h) -> None:
     await h.async_clear()
     connection.send_result(msg["id"], {"ok": True})
 
 
-@ws.async_response
-async def ws_position(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
-    connection.send_result(msg["id"], {"pos": h.position(msg["video_id"])})
-
-
-@ws.async_response
-async def ws_position_set(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
-    await h.async_set_position(msg["video_id"], msg["pos"], msg.get("duration") or 0)
-    connection.send_result(msg["id"], {"ok": True})
-
-
-@ws.async_response
-async def ws_search_history(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_search_history(hass, connection, msg, h) -> None:
     connection.send_result(msg["id"], {"items": h.search_history()})
 
 
-@ws.async_response
-async def ws_search_history_push(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_search_history_push(hass, connection, msg, h) -> None:
     await h.async_push_search(msg["query"].strip())
     connection.send_result(msg["id"], {"ok": True})
 
 
-@ws.async_response
-async def ws_search_history_delete(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_search_history_delete(hass, connection, msg, h) -> None:
     await h.async_delete_search(msg["query"])
     connection.send_result(msg["id"], {"ok": True})
 
 
-@ws.async_response
-async def ws_search_history_clear(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_search_history_clear(hass, connection, msg, h) -> None:
     await h.async_clear_search()
     connection.send_result(msg["id"], {"ok": True})
 
 
-@ws.async_response
-async def ws_watched(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_watched(hass, connection, msg, h) -> None:
     connection.send_result(msg["id"], {"ids": h.watched()})
 
 
-@ws.async_response
-async def ws_watched_set(hass: HomeAssistant, connection, msg) -> None:
-    h = _history(hass)
-    if h is None:
-        connection.send_error(msg["id"], "not_loaded", "Integrace Sosáč není načtená")
-        return
+@with_history
+async def ws_watched_set(hass, connection, msg, h) -> None:
     await h.async_set_watched(msg["video_id"], msg["watched"])
+    connection.send_result(msg["id"], {"ok": True})
+
+
+@with_history
+async def ws_position(hass, connection, msg, h) -> None:
+    connection.send_result(msg["id"], {"pos": h.position(msg["video_id"])})
+
+
+@with_history
+async def ws_position_set(hass, connection, msg, h) -> None:
+    await h.async_set_position(msg["video_id"], msg["pos"], msg.get("duration") or 0)
     connection.send_result(msg["id"], {"ok": True})

@@ -143,7 +143,8 @@ class SosacApi:
         try:
             await self._get(URL + J_MOVIES_MOST_POPULAR)
             return True
-        except Exception:
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("sosac.tv API není dostupné: %s", _redact(err))
             return False
 
     async def root(self) -> list[dict]:
@@ -247,24 +248,35 @@ class SosacApi:
         return "".join(c for c in text.lower() if c.isalnum())
 
     async def _search_series(self, query: str) -> list[dict]:
-        """Seriály v search API nejsou — prohledáme index podle prvního
-        alfanumerického znaku dotazu."""
-        letter = next((c for c in query.lower() if c.isalnum()), None)
-        if letter is None:
-            return []
-        if not letter.isalpha():
-            letter = "0-9"
-        try:
-            data = await self._get_json(f"{URL}{J_TV_SHOWS}{letter}.json")
-        except Exception:
-            return []
+        """Seriály v search API nejsou — prohledáme celý index.
+
+        Index je rozdělený podle prvního písmene *českého* názvu, takže
+        seriál s anglickým názvem (např. „Summer Camp Island“ = „Táborový
+        ostrov“) leží v jiné záložce, než jaké odpovídá hledanému textu.
+        Proto se načtou všechna písmena (paralelně, přes TTL cache).
+        """
         q = self._fold(query)
-        result = []
-        for s in data:
-            names = s.get("n", {})
-            if any(q in self._fold(n) for n in names.values()):
-                result.append(_series_item(s, self._lang))
-        return result
+        if not q:
+            return []
+
+        async def load(letter: str) -> list[dict]:
+            try:
+                return await self._get_json(f"{URL}{J_TV_SHOWS}{letter}.json")
+            except Exception as err:  # noqa: BLE001 — jedno písmeno nesmí shodit hledání
+                _LOGGER.debug("Index seriálů '%s' nedostupný: %s", letter, err)
+                return []
+
+        buckets = await asyncio.gather(*(load(letter) for letter in LETTERS))
+        found: dict[str, tuple[int, dict]] = {}
+        for series in buckets:
+            for s in series:
+                folded = [self._fold(n) for n in (s.get("n") or {}).values()]
+                if not any(q in n for n in folded):
+                    continue
+                rank = 0 if any(n.startswith(q) for n in folded) else 1
+                found.setdefault(s.get("l") or "", (rank, s))
+        ordered = sorted(found.values(), key=lambda r: (r[0], _name(r[1].get("n", {}), self._lang).lower()))
+        return [_series_item(s, self._lang) for _, s in ordered]
 
     # --- resolve -----------------------------------------------------------
 

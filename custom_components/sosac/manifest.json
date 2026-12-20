@@ -9,5 +9,6 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/Wecko/sosac-ha/issues",
   "requirements": [],
+  "single_config_entry": true,
   "version": "0.1.6"
 }

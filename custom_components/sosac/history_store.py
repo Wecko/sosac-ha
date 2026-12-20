@@ -15,6 +15,8 @@ STORAGE_VERSION = 1
 HISTORY_MAX = 50
 SEARCH_HISTORY_MAX = 20
 WATCHED_MAX = 5000  # nejstarší záznamy se zahazují
+POSITIONS_MAX = 500  # rozpracovaná videa; nejstarší se zahazují
+POSITION_SAVE_DELAY = 10  # s — pozice se mění každých ~5 s, nezapisovat pořád
 
 WATCHED_RATIO = 0.9  # zhlédnuto ≥ 90 % délky = označit jako zhlédnuté
 
@@ -80,8 +82,12 @@ class SosacHistory:
         if pos <= MIN_POS_S or (duration and duration - pos <= TAIL_S):
             data["positions"].pop(video_id, None)
         else:
+            data["positions"].pop(video_id, None)   # znovu na konec (nejnovější)
             data["positions"][video_id] = int(pos)
-        await self._store.async_save(data)
+            while len(data["positions"]) > POSITIONS_MAX:
+                data["positions"].pop(next(iter(data["positions"])))
+        # průběžné pozice zapisujeme se zpožděním (sloučí se do jednoho zápisu)
+        self._store.async_delay_save(lambda: self._data, POSITION_SAVE_DELAY)
 
     # --- historie hledání ---------------------------------------------------
 
