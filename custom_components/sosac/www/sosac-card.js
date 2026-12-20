@@ -824,8 +824,21 @@ class SosacCard extends HTMLElement {
     if (this._hass && !this._roots) this._browseRoot();
   }
 
-  connectedCallback() { this._syncMini(); }
-  disconnectedCallback() { /* overlay je na window, video hraje dál */ }
+  connectedCallback() {
+    this._syncMini();
+    this._onViewport = (ev) => {
+      if (ev && ev.target && ev.target.classList && ev.target.classList.contains('list')) return;
+      this._scheduleFit();
+    };
+    window.addEventListener('resize', this._onViewport);
+    window.addEventListener('scroll', this._onViewport, true);  // i vnořené scrollery HA
+    this._scheduleFit();
+  }
+  disconnectedCallback() {
+    // overlay je na window, video hraje dál
+    window.removeEventListener('resize', this._onViewport);
+    window.removeEventListener('scroll', this._onViewport, true);
+  }
 
   static getStubConfig() { return {}; }
 
@@ -1099,7 +1112,7 @@ class SosacCard extends HTMLElement {
       .pill:hover { background:var(--sc-surface); }
       .crumbs { color:var(--sc-dim); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
-      .list { padding:12px 14px 14px; max-height:560px; overflow-y:auto; overscroll-behavior:contain;
+      .list { box-sizing:border-box; padding:12px 14px 14px; max-height:70vh; overflow-y:auto; overscroll-behavior:contain;
         scrollbar-width:thin; scrollbar-color:var(--sc-line) transparent; }
 
       .searchbox { position:relative; margin-bottom:12px; }
@@ -1256,9 +1269,11 @@ class SosacCard extends HTMLElement {
       this._renderList();
     }
     this._syncMini();
+    this._scheduleFit();
   }
 
   _renderNav() {
+    this._scheduleFit();   // lišta mění výšku → seznam se přepočítá po vykreslení
     const nav = this._root.querySelector('.nav');
     if (this._view === 'history') {
       nav.innerHTML = `<button class="pill" id="clear-history">Vymazat historii</button>`;
@@ -1491,6 +1506,23 @@ class SosacCard extends HTMLElement {
     } else if (mini) {
       mini.remove();
     }
+    this._scheduleFit();
+  }
+
+  // Seznam vyplní prostor od svého začátku až k dolnímu okraji obrazovky
+  // (a nechá místo pro lištu „právě hraje“). Přepočítá se při scrollu a resize.
+  _fitList() {
+    const list = this._root && this._root.querySelector('.list');
+    if (!list || !this.isConnected) return;
+    const top = list.getBoundingClientRect().top;
+    const mini = this._root.querySelector('.mini');
+    const h = Math.floor(window.innerHeight - top - (mini ? mini.offsetHeight : 0) - 16);
+    list.style.maxHeight = `${Math.max(320, h)}px`;
+  }
+
+  _scheduleFit() {
+    if (this._fitRaf) return;
+    this._fitRaf = requestAnimationFrame(() => { this._fitRaf = 0; this._fitList(); });
   }
 
   getCardSize() { return 8; }
