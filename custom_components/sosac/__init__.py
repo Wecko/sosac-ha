@@ -1,11 +1,12 @@
 """Sosáč — integrace pro Home Assistant."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -48,7 +49,65 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN]["http_view"] = True
 
     await _register_card_static_path(hass)
+    _schedule_resource_sync(hass)
     return True
+
+
+def _file_hash(path: str) -> str:
+    with open(path, "rb") as fh:
+        return hashlib.md5(fh.read()).hexdigest()[:8]
+
+
+def _schedule_resource_sync(hass: HomeAssistant) -> None:
+    """Lovelace resource se synchronizuje, až když je HA nastartované
+    (Lovelace se načítá nezávisle na pořadí integrací)."""
+    if hass.data[DOMAIN].get("resource_sync_scheduled"):
+        return
+    hass.data[DOMAIN]["resource_sync_scheduled"] = True
+
+    async def _run(*_args) -> None:
+        try:
+            await _async_sync_lovelace_resource(hass)
+        except Exception:  # noqa: BLE001 — nikdy nesmí shodit setup integrace
+            _LOGGER.warning("Nepodařilo se aktualizovat Lovelace resource",
+                            exc_info=True)
+
+    if hass.is_running:
+        hass.async_create_task(_run())
+    else:
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _run)
+
+
+async def _async_sync_lovelace_resource(hass: HomeAssistant) -> None:
+    """Zajisti resource `/sosac/sosac-card.js?v=<hash souboru>`.
+
+    Verze v URL donutí prohlížeč i aplikaci načíst novou kartu po každé
+    změně souboru (jinak zůstane ve cache a nové funkce se neprojeví).
+    Existující resource se jen přepíše na URL s novou verzí, nová se vytvoří
+    jen když žádná není. YAML režim dashboardů nelze měnit — tam se nic nedělá.
+    """
+    card_path = os.path.join(os.path.dirname(__file__), "www", "sosac-card.js")
+    version = await hass.async_add_executor_job(_file_hash, card_path)
+    url = f"{CARD_URL}?v={version}"
+
+    lovelace = hass.data.get("lovelace")
+    resources = (lovelace.get("resources") if isinstance(lovelace, dict)
+                 else getattr(lovelace, "resources", None))
+    if resources is None or not hasattr(resources, "async_create_item"):
+        _LOGGER.debug("Lovelace resources nejsou v režimu úložiště, přeskakuji")
+        return
+    if not getattr(resources, "loaded", True):
+        await resources.async_load()
+        resources.loaded = True
+
+    for item in resources.async_items():
+        if str(item.get("url", "")).split("?")[0] == CARD_URL:
+            if item["url"] != url:
+                await resources.async_update_item(item["id"], {"url": url})
+                _LOGGER.info("Lovelace resource Sosáč → %s", url)
+            return
+    await resources.async_create_item({"res_type": "module", "url": url})
+    _LOGGER.info("Lovelace resource Sosáč přidán: %s", url)
 
 
 async def _register_card_static_path(hass: HomeAssistant) -> None:
